@@ -1312,7 +1312,7 @@ function recItem(r, started, opts = {}) {
     <div class="rbody">
       <b class="rtitle"></b>
       <div class="rmeta">${esc(when)} · ${esc(plat)}${opts.short ? "" : ` · ${esc(r.worker)}`}</div>
-      <div class="rtags">${state}${r.final_cr ? `<span class="chip ok">CR final</span>` : ""}${r.public_link ? `<span class="chip soft" title="Toute personne qui a le lien peut regarder la vidéo">🌐 Lien public</span>` : ""}${r.meta?.imported ? `<span class="chip soft" title="Fichier « ${esc(r.meta.imported.file || "")} » importé${r.meta.imported.at ? " le " + esc(new Date(r.meta.imported.at).toLocaleDateString("fr-FR")) : ""}">Importée</span>` : ""}${owner}</div>
+      <div class="rtags">${state}${r.final_cr ? `<span class="chip ok">CR final</span>` : ""}${r.public_link ? `<span class="chip soft" title="Toute personne qui a le lien peut regarder la vidéo (et, si vous l'avez coché, la transcription et le compte rendu)">🌐 Lien public</span>` : ""}${r.meta?.imported ? `<span class="chip soft" title="Fichier « ${esc(r.meta.imported.file || "")} » importé${r.meta.imported.at ? " le " + esc(new Date(r.meta.imported.at).toLocaleDateString("fr-FR")) : ""}">Importée</span>` : ""}${owner}</div>
     </div>
     <button class="icon more" title="Télécharger, partager, renommer, supprimer…" aria-haspopup="menu"><svg class="i"><use href="#i-more"/></svg></button>
     <div class="rmenu hidden" role="menu">
@@ -2021,6 +2021,7 @@ function pubRender(link) {
   $("#pbCreate").textContent = has ? "Nouveau lien" : "Créer le lien";
   $("#pbCreate").title = has ? "Remplace ce lien : l'ancien cesse aussitôt de marcher" : "";
   $("#pbUrl").value = has ? location.origin + link.path : "";
+  if (has) { $("#pbTr").checked = !!link.transcript; $("#pbCr").value = link.report || ""; }
   if (!has) return;
   const exp = link.expires ? new Date(link.expires) : null, n = link.views || 0;
   $("#pbInfo").textContent = `Créé le ${new Date(link.created).toLocaleDateString("fr-FR")} · `
@@ -2030,6 +2031,8 @@ function pubRender(link) {
 }
 async function publicLink(r, title) {
   pubTarget = r; $("#pbTitle").textContent = title;
+  $("#pbTr").checked = false; $("#pbCr").value = "";
+  $("#pbTrRow").classList.toggle("hidden", !r.transcript); $("#pbCrRow").classList.toggle("hidden", !r.report);
   try { pubRender((await api(recUrl(r) + "/public")).link); } catch (e) { pubTarget = null; return toast(e.message); }
   $("#dlgPublic").showModal();
 }
@@ -2038,13 +2041,24 @@ $("#pbCreate").onclick = async () => {
   if (!$("#pbHas").classList.contains("hidden") && !await askConfirm("Remplacer le lien public ?",
     "Un nouveau lien est créé ; l'ancien cesse aussitôt de marcher pour tous ceux qui l'ont reçu.", "Nouveau lien")) return;
   try {
-    const d = await api(recUrl(r) + "/public", { method: "POST", json: { days: $("#pbDays").value ? +$("#pbDays").value : null } });
+    const d = await api(recUrl(r) + "/public", { method: "POST", json: { days: $("#pbDays").value ? +$("#pbDays").value : null, ...pubOpts() } });
     pubRender(d.link); $("#pbUrl").select(); toast("Lien public prêt : copiez-le pour l'envoyer"); loadRecordings();
   } catch (e) { toast(e.message); }
 };
+// ce que le lien donne en plus de la vidéo ; sur un lien existant, changé aussitôt (même lien)
+const pubOpts = () => ({ transcript: $("#pbTr").checked, report: $("#pbCr").value || null });
+for (const id of ["#pbTr", "#pbCr"]) $(id).addEventListener("change", async () => {
+  const r = pubTarget; if (!r || $("#pbHas").classList.contains("hidden")) return;
+  try {
+    const d = await api(recUrl(r) + "/public", { method: "PATCH", json: pubOpts() });
+    pubRender(d.link);
+    toast(d.link.transcript || d.link.report ? "Le lien donne maintenant : vidéo" + (d.link.transcript ? ", transcription" : "")
+      + (d.link.report ? ", compte rendu" : "") : "Le lien ne donne plus que la vidéo");
+  } catch (e) { toast(e.message); }
+});
 $("#pbDel").onclick = async () => {
   const r = pubTarget; if (!r) return;
-  if (!await askConfirm("Retirer le lien public ?", "Le lien cesse aussitôt de marcher : plus personne ne pourra regarder la vidéo par ce lien.",
+  if (!await askConfirm("Retirer le lien public ?", "Le lien cesse aussitôt de marcher : plus personne ne pourra regarder la vidéo (ni la transcription et le compte rendu) par ce lien.",
     "Retirer le lien", true)) return;
   try { await api(recUrl(r) + "/public", { method: "DELETE" }); pubRender(null); toast("Lien public retiré"); loadRecordings(); }
   catch (e) { toast(e.message); }

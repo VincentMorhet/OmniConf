@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<title>Vidéo partagée · OmniConf</title>
+<title>Réunion partagée · OmniConf</title>
 <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg">
 <style>
   :root { --bg: #f4f6fb; --card: #ffffff; --line: #dce1ee; --fg: #18203a; --mute: #5b6582; --accent: #6d72f6; color-scheme: light; }
@@ -27,7 +27,22 @@
   .note { color: var(--mute); font-size: 13px; margin-top: 12px; }
   .gone { text-align: center; padding: 70px 16px; color: var(--mute); }
   .gone b { display: block; color: var(--fg); font-size: 18px; margin-bottom: 6px; }
-  .hidden { display: none; }
+  .hidden { display: none !important; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; }
+  .tabs button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--card); color: var(--fg); cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .doc { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; overflow-wrap: anywhere; }
+  .doc h1 { font-size: 20px; } .doc h2 { font-size: 17px; margin: 22px 0 8px; } .doc h3, .doc h4 { font-size: 15px; margin: 16px 0 6px; }
+  .doc p { margin: 0 0 10px; } .doc ul { margin: 0 0 10px; padding-left: 22px; }
+  .doc blockquote { margin: 0 0 10px; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--mute); }
+  .doc .tbl { overflow-x: auto; margin: 0 0 12px; }
+  .doc table { border-collapse: collapse; font-size: 14px; } .doc td, .doc th { border: 1px solid var(--line); padding: 5px 9px; text-align: left; vertical-align: top; }
+  .doc a.ts { color: var(--accent); text-decoration: none; font-variant-numeric: tabular-nums; }
+  .dl { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 12px; }
+  .dl a { font-size: 13px; color: var(--accent); text-decoration: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; background: var(--card); }
+  .mini video { max-height: 32vh; }
+  @media (max-width: 560px) { .doc { padding: 14px 14px; } }
 </style>
 </head>
 <body>
@@ -39,11 +54,18 @@
   <div id="ok" class="hidden">
     <h1 id="title"></h1>
     <p id="sub" class="sub"></p>
-    <div class="player"><video id="video" controls playsinline preload="metadata"></video></div>
+    <div id="tabs" class="tabs hidden" role="tablist">
+      <button type="button" role="tab" data-tab="video" aria-selected="true">Vidéo</button>
+      <button type="button" role="tab" data-tab="tr" class="hidden">Transcription</button>
+      <button type="button" role="tab" data-tab="cr" class="hidden">Compte rendu</button>
+    </div>
+    <div id="playerBox" class="player"><video id="video" controls playsinline preload="metadata"></video></div>
+    <section id="pane-tr" class="hidden"><div class="dl"><a id="dlTr" download>Télécharger (Markdown)</a></div><div id="tr" class="doc">Chargement…</div></section>
+    <section id="pane-cr" class="hidden"><div class="dl"><a id="dlCrDocx" download>Télécharger (Word)</a><a id="dlCrMd" download>Télécharger (Markdown)</a></div><div id="cr" class="doc">Chargement…</div></section>
     <p id="note" class="note"></p>
   </div>
   <div id="gone" class="gone hidden">
-    <b>Cette vidéo n'est pas disponible</b>
+    <b>Cette réunion n'est pas disponible</b>
     Le lien n'existe pas, a expiré ou a été retiré par la personne qui l'a partagé.
   </div>
 </main>
@@ -57,7 +79,7 @@
     const r = await fetch(base, { cache: "no-store" });
     if (!r.ok) throw new Error(r.status);
     d = await r.json();
-  } catch (e) { $("gone").classList.remove("hidden"); document.title = "Vidéo indisponible · OmniConf"; return; }
+  } catch (e) { $("gone").classList.remove("hidden"); document.title = "Réunion indisponible · OmniConf"; return; }
   $("title").textContent = d.title;
   document.title = d.title + " · OmniConf";
   const parts = [];
@@ -71,12 +93,84 @@
     parts.push(h ? `${h} h ${String(m).padStart(2, "0")}` : `${m || 1} min`);
   }
   $("sub").textContent = parts.join(" · ");
-  $("note").textContent = "Vidéo partagée par lien" + (d.expires ? " jusqu'au "
+  $("note").textContent = (d.transcript || d.report ? "Réunion partagée par lien" : "Vidéo partagée par lien") + (d.expires ? " jusqu'au "
     + new Date(d.expires).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }) : "") + ".";
   const v = $("video");
   v.poster = base + "/thumb";
   v.src = base + "/video";
   $("ok").classList.remove("hidden");
+  if (!d.transcript && !d.report) return;
+
+  // Markdown simple (titres, listes, citations, tableaux, gras, italique) ; tout le texte est échappé d'abord
+  const esc = (t) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const secs = (t) => t.split(":").reduce((a, x) => a * 60 + +x, 0);
+  const inline = (t) => esc(t)
+    .replace(/\[(\d{1,2}:\d\d(?::\d\d)?)\]/g, (m, t) => `<a href="#" class="ts" data-t="${secs(t)}">[${t}]</a>`)
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[\s(])[*_]([^*_\s][^*_]*?)[*_](?=[\s).,;:!?]|$)/g, "$1<i>$2</i>");
+  function md(text) {
+    const out = [], lines = text.replace(/\r/g, "").split("\n");
+    for (let i = 0; i < lines.length;) {
+      const l = lines[i];
+      if (!l.trim()) { i++; continue; }
+      let m = l.match(/^(#{1,4})\s+(.*)$/);
+      if (m) { const n = Math.min(4, m[1].length + 1); out.push(`<h${n}>${inline(m[2])}</h${n}>`); i++; continue; }
+      if (/^\s*\|/.test(l)) {
+        const rows = [];
+        while (i < lines.length && /^\s*\|/.test(lines[i])) { if (!/^\s*\|[\s|:-]+\|\s*$/.test(lines[i])) rows.push(lines[i]); i++; }
+        out.push('<div class="tbl"><table>' + rows.map((r) => "<tr>" + r.trim().replace(/^\||\|$/g, "").split("|")
+          .map((c) => `<td>${inline(c.trim())}</td>`).join("") + "</tr>").join("") + "</table></div>");
+        continue;
+      }
+      if (/^>/.test(l)) {
+        const q = [];
+        while (i < lines.length && /^>/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ""));
+        out.push("<blockquote>" + md(q.join("\n")) + "</blockquote>");
+        continue;
+      }
+      if (/^\s*[-*]\s+/.test(l)) {
+        const it = [];
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*[-*]\s+/, ""));
+        out.push("<ul>" + it.map((x) => `<li>${inline(x)}</li>`).join("") + "</ul>");
+        continue;
+      }
+      const para = [];
+      while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\s*\||>|\s*[-*]\s+)/.test(lines[i])) para.push(lines[i++]);
+      out.push(`<p>${para.map(inline).join("<br>")}</p>`);
+    }
+    return out.join("");
+  }
+  const loaded = {};
+  async function load(kind) {
+    if (loaded[kind]) return;
+    loaded[kind] = true;
+    const box = $(kind), url = base + (kind === "tr" ? "/transcript" : "/report?fmt=md");
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (!r.ok) throw new Error(r.status);
+      box.innerHTML = md(await r.text());
+    } catch (e) { loaded[kind] = false; box.textContent = "Indisponible pour le moment."; }
+  }
+  $("dlTr").href = base + "/transcript?download=1";
+  $("dlCrDocx").href = base + "/report?fmt=docx&download=1";
+  $("dlCrMd").href = base + "/report?fmt=md&download=1";
+  const tabs = $("tabs");
+  tabs.classList.remove("hidden");
+  tabs.querySelector('[data-tab="tr"]').classList.toggle("hidden", !d.transcript);
+  tabs.querySelector('[data-tab="cr"]').classList.toggle("hidden", !d.report);
+  function show(tab) {
+    for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-selected", String(b.dataset.tab === tab));
+    $("pane-tr").classList.toggle("hidden", tab !== "tr");
+    $("pane-cr").classList.toggle("hidden", tab !== "cr");
+    $("playerBox").classList.toggle("mini", tab !== "video");   // la vidéo reste visible, plus petite, pour suivre le texte
+    if (tab !== "video") load(tab);
+  }
+  tabs.onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); };
+  // un horodatage de la transcription : la vidéo va à ce moment
+  $("tr").onclick = $("cr").onclick = (e) => {
+    const a = e.target.closest("a.ts"); if (!a) return;
+    e.preventDefault(); v.currentTime = +a.dataset.t; v.play().catch(() => {});
+    $("playerBox").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 })();
 </script>
 </body>

@@ -1093,10 +1093,12 @@ async def recording_thumb(name: str, file: str, u: dict = CU):
 
 
 # ----------------------------------------------------------------------------- liens publics des vidéos
-# « Toute personne qui a le lien » : un jeton secret (144 bits) dans l'adresse /v/<jeton> donne la VIDÉO seule (ni
-# transcription, ni compte rendu, ni autre réunion). Créé, renouvelé ou retiré par le propriétaire ou un administrateur ;
+# « Toute personne qui a le lien » : un jeton secret (144 bits) dans l'adresse /v/<jeton> donne la VIDÉO, et, si le
+# propriétaire l'a coché, la transcription (sans le lien de la réunion) et/ou le compte rendu (version « diffusion » ou
+# complète) ; jamais une autre réunion. Créé, renouvelé ou retiré par le propriétaire ou un administrateur ;
 # il s'arrête à son échéance, si la réunion est supprimée, ou si le compte qui l'a créé est désactivé ou supprimé.
 PUB_DAYS = (1, 7, 30, 365)
+PUB_REPORT = ("diffusion", "travail")       # compte rendu donné par le lien : version diffusion ou complète
 PUB_HEADERS = {"X-Robots-Tag": "noindex, nofollow", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
 
 
@@ -1144,7 +1146,8 @@ def _pub_view(t: str | None, v: dict | None) -> dict:
         return {"link": None}
     now = dt.datetime.now(dt.timezone.utc)
     return {"link": {"path": f"/v/{t}", "created": v["created"], "expires": v.get("expires"), "views": v.get("views", 0),
-                     "last_view": v.get("last_view"), "active": _pub_ok(v, now)}}
+                     "last_view": v.get("last_view"), "active": _pub_ok(v, now),
+                     "transcript": bool(v.get("transcript")), "report": v.get("report")}}
 
 
 async def _pub_rec(name: str, file: str, u: dict) -> dict:
@@ -1158,8 +1161,19 @@ async def _pub_rec(name: str, file: str, u: dict) -> dict:
     return rec
 
 
-class PublicLink(BaseModel):
+class PublicOpts(BaseModel):
+    transcript: bool = False         # la transcription aussi
+    report: str | None = None        # le compte rendu aussi : "diffusion" ou "travail" (complet) ; None = non
+
+
+class PublicLink(PublicOpts):
     days: int | None = 30            # 1, 7, 30, 365 ; None = sans échéance
+
+
+def _pub_opts(body: PublicOpts) -> dict:
+    if body.report is not None and body.report not in PUB_REPORT:
+        raise HTTPException(400, "version du compte rendu invalide")
+    return {"transcript": body.transcript, "report": body.report}
 
 
 @app.get("/api/recordings/{name}/{file}/public")
@@ -1173,14 +1187,32 @@ async def public_create(name: str, file: str, body: PublicLink, u: dict = CU):
     """Crée le lien public de la vidéo, ou le remplace (l'ancien lien cesse aussitôt de marcher)."""
     if body.days is not None and body.days not in PUB_DAYS:
         raise HTTPException(400, "durée invalide")
+    opts = _pub_opts(body)
     rec = await _pub_rec(name, file, u)
     now = dt.datetime.now(dt.timezone.utc)
     d = {t: v for t, v in _pub_all().items() if not (v["worker"] == name and _stem(v["file"]) == _stem(file))}
     t = secrets.token_urlsafe(18)
     d[t] = {"worker": name, "file": rec["name"], "by": u["login"], "created": now.isoformat(timespec="seconds"),
-            "expires": (now + dt.timedelta(days=body.days)).isoformat(timespec="seconds") if body.days else None, "views": 0}
+            "expires": (now + dt.timedelta(days=body.days)).isoformat(timespec="seconds") if body.days else None, "views": 0, **opts}
     _pub_write(d)
-    log.info("lien public créé par %s pour %s/%s (%s)", u["login"], name, _stem(file), f"{body.days} j" if body.days else "sans échéance")
+    log.info("lien public créé par %s pour %s/%s (%s, transcription %s, compte rendu %s)", u["login"], name, _stem(file),
+             f"{body.days} j" if body.days else "sans échéance", "oui" if opts["transcript"] else "non", opts["report"] or "non")
+    return _pub_view(t, d[t])
+
+
+@app.patch("/api/recordings/{name}/{file}/public")
+async def public_options(name: str, file: str, body: PublicOpts, u: dict = CU):
+    """Change ce que donne le lien (transcription, compte rendu) sans changer le lien lui-même."""
+    opts = _pub_opts(body)
+    await rec_meta(name, file, u, edit=True)
+    t, _ = pub_find(name, file)
+    if not t:
+        raise HTTPException(404, "pas de lien public pour cette réunion")
+    d = _pub_all()
+    d[t].update(opts)
+    _pub_write(d)
+    log.info("lien public modifié par %s pour %s/%s (transcription %s, compte rendu %s)", u["login"], name, _stem(file),
+             "oui" if opts["transcript"] else "non", opts["report"] or "non")
     return _pub_view(t, d[t])
 
 
@@ -1210,7 +1242,7 @@ async def public_page(token: str):
 
 @app.get("/api/public/{token}")
 async def public_info(token: str):
-    """Ce que montre la page publique : titre, date, durée (rien d'autre de la réunion)."""
+    """Ce que montre la page publique : titre, date, durée, et ce que le lien donne en plus (rien d'autre de la réunion)."""
     v, rec = await _pub_target(token)
     d = _pub_all()
     if token in d:                                  # une ouverture de la page = une vue
@@ -1219,7 +1251,9 @@ async def public_info(token: str):
         _pub_write(d)
     meta = rec.get("meta") or {}
     return JSONResponse({"title": rec.get("cr_title") or meta.get("title") or "Réunion", "started_at": meta.get("started_at"),
-                         "duration": rec.get("duration"), "expires": v.get("expires")},
+                         "duration": rec.get("duration"), "expires": v.get("expires"),
+                         "transcript": bool(v.get("transcript") and rec.get("transcript")),
+                         "report": bool(v.get("report") and rec.get("report"))},
                         headers={**PUB_HEADERS, "Cache-Control": "no-store"})
 
 
@@ -1253,6 +1287,40 @@ async def public_thumb(token: str):
     v, _ = await _pub_target(token)
     r = await wcall(v["worker"], "GET", f"/recordings/{v['file']}/thumb")
     return Response(r.content, media_type="image/jpeg", headers={**PUB_HEADERS, "Cache-Control": "private, max-age=300"})
+
+
+def _pub_file(r_content: bytes, mime: str, filename: str, download: int) -> Response:
+    return Response(r_content, media_type=mime, headers={**PUB_HEADERS, "Cache-Control": "no-store",
+                    "Content-Disposition": f'{"attachment" if download else "inline"}; filename="{filename}"'})
+
+
+async def _pub_wcall(v: dict, path: str, **kw):
+    try:
+        return await wcall(v["worker"], "GET", path, **kw)
+    except HTTPException:
+        raise HTTPException(404, "indisponible", headers=PUB_HEADERS)
+
+
+@app.get("/api/public/{token}/transcript")
+async def public_transcript(token: str, download: int = 0):
+    """Transcription en Markdown, si le lien la donne ; sans le lien de la réunion (ligne de date seule)."""
+    v, rec = await _pub_target(token)
+    if not (v.get("transcript") and rec.get("transcript")):
+        raise HTTPException(404, "indisponible", headers=PUB_HEADERS)
+    r = await _pub_wcall(v, f"/recordings/{v['file']}/transcript?fmt=md")
+    md = re.sub(r"^\*(\d\d/\d\d/\d{4} \d\d:\d\d) · [^\n]*\*$", r"*\1*", r.text, count=1, flags=re.M)
+    return _pub_file(md.encode(), "text/markdown; charset=utf-8", "reunion - transcription.md", download)
+
+
+@app.get("/api/public/{token}/report")
+async def public_report(token: str, fmt: str = "md", download: int = 0):
+    """Compte rendu (Markdown ou Word), si le lien le donne, dans la version choisie par le propriétaire."""
+    v, rec = await _pub_target(token)
+    if not (v.get("report") in PUB_REPORT and rec.get("report")) or fmt not in REPORT_TYPES:
+        raise HTTPException(404, "indisponible", headers=PUB_HEADERS)
+    r = await _pub_wcall(v, f"/recordings/{v['file']}/report?fmt={fmt}&variant={v['report']}", timeout=60)
+    mime, ext = REPORT_TYPES[fmt]
+    return _pub_file(r.content, mime, f"reunion - compte rendu.{ext}", download)
 
 
 class Rename(BaseModel):

@@ -38,7 +38,9 @@ créé au premier démarrage avec `ADMIN_PASSWORD` (dans `/etc/webconf/control.e
   Partager, en lecture seule). Un administrateur voit tout et peut changer le propriétaire d'une réunion. Les
   réunions d'avant les comptes n'ont pas de propriétaire : seuls les administrateurs les voient.
 - **Lien public d'une vidéo** (menu ⋯ → « Lien public… », propriétaire ou administrateur) : toute personne qui a le
-  lien `/v/<jeton>` regarde la vidéo, sans compte, et rien d'autre (ni transcription, ni compte rendu, ni autre réunion).
+  lien `/v/<jeton>` regarde la vidéo, sans compte. Le propriétaire peut cocher en plus la transcription (sans le lien de
+  la réunion ; horodatages cliquables vers la vidéo) et le compte rendu (version diffusion ou complète, lisible sur la
+  page et téléchargeable en Word ou Markdown) ; ces choix se changent sans changer le lien. Jamais une autre réunion.
   Valable 1 jour, 7 jours, 30 jours, 1 an ou sans limite ; « Nouveau lien » remplace l'ancien, qui cesse aussitôt ;
   « Retirer le lien » l'arrête. Il s'arrête aussi si la réunion est supprimée ou si le compte qui l'a créé est désactivé.
   La fenêtre indique combien de fois la page a été ouverte. Jetons dans `/var/lib/webconf/public_links.json` (mode 600) ;
