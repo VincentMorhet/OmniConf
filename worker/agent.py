@@ -24,7 +24,7 @@ import lexicon
 import reid
 import voiceprints
 from audio_bridge import AudioBridge
-from meetings import (PLATFORMS, SPEAKER_DEBUG_JS, AccountBusy, Browser, SessionExpired, active_speakers, clean_name, detect_platform, unwrap_url,
+from meetings import (PLATFORMS, SPEAKER_DEBUG_JS, AccountBusy, Browser, SessionExpired, active_speakers, clean_name, detect_platform, entered, unwrap_url,
                       visible_participants)
 from recorder import Recorder, _slug
 import slides as slides_mod
@@ -122,6 +122,9 @@ class JoinReq(BaseModel):
     as_me_required: bool = False     # session expirée : True -> pas d'entrée ; False -> entrée en invité
     session: list[dict] | None = None  # cookies Zoom de l'utilisateur, chargés le temps de la réunion (jamais journalisés)
     camera_image: str | None = None  # image de la caméra « image » de ce compte (JPEG 1280×720 en base64), facultative
+    manual: bool = False             # l'utilisateur entre lui-même (clics, clavier, via « Prendre la main") : l'assistant
+                                     # ouvre le lien tel quel, ne clique rien, puis lance enregistrement et transcription
+                                     # quand il voit la réunion (Teams depuis le 03/12/2026)
 
     def __repr__(self):              # la session n'apparaît dans aucun journal
         return f"JoinReq(url={self.url!r}, platform={self.platform!r}, owner={self.owner!r}, as_me={self.as_me})"
@@ -169,7 +172,12 @@ async def status():
             "listeners": bridge.listeners, "transcript": transcriber.status(),
             "vnc_port": VNC_PORT, "lexicon": lexicon.load().version or None,
             "voiceprints": voiceprints.version(), "voiceprints_job": {"state": vp_job.get("state")} if vp_job else None,
-            "session_out": bool(session_out), "imports": importer.status()}
+            "session_out": bool(session_out), "imports": importer.status(), "features": FEATURES}
+
+
+FEATURES = ["manual_join"]       # ce que sait faire cet assistant (le contrôle n'envoie « manual » qu'à ceux qui le savent)
+MANUAL_NOTE = ("à vous : prenez la main sur l'écran de l'assistant et entrez dans la réunion vous-même ; enregistrement"
+               " et transcription démarreront dès que vous y serez")
 
 
 class LexiconBody(BaseModel):
@@ -309,7 +317,9 @@ async def _run_join(req: JoinReq, platform: str):
             bot_name = name
             browser.camera.set(req.camera_image, name)   # éteinte ; disponible une fois l'entrée confirmée
             recognized = True
-            if impl is None:  # autre plateforme : on ouvre la page, finir à la main via l'écran distant
+            if req.manual:    # entrée faite par l'utilisateur : le lien tel quel, aucun clic, aucune saisie
+                await page.goto(req.url, wait_until="domcontentloaded", timeout=45000)
+            elif impl is None:  # autre plateforme : on ouvre la page, finir à la main via l'écran distant
                 await page.goto(req.url, wait_until="domcontentloaded", timeout=45000)
             elif platform == "zoom":
                 as_me = False
@@ -331,6 +341,11 @@ async def _run_join(req: JoinReq, platform: str):
                 recognized = await impl.join(page, req.url, name, set_state, req.passcode)
             else:
                 await impl.join(page, req.url, name, set_state)
+        if req.manual:
+            last_join = (req, platform)       # le chien de garde lance la suite quand la réunion apparaît
+            set_state("joining", note=MANUAL_NOTE)
+            log.info("entrée à la main : lien ouvert, rien n'est cliqué ; en attente de l'utilisateur")
+            return
         note = None
         if platform == "web" and not recognized:
             note = "entrée automatique non confirmée : vérifiez via « Écran » (enregistrement lancé)"
@@ -544,20 +559,26 @@ async def _watchdog():
             await _leave()
             return
         impl = PLATFORMS.get(state["platform"] or "")
-        if state["state"] == "error" and impl is not None and last_join and not browser.lock.locked():
-            # entrée automatique échouée puis terminée à la main via « Écran » : on reprend comme si
-            # l'assistant était entré seul (enregistrement + transcription demandés)
+        manual = bool(last_join and last_join[0].manual and state["state"] == "joining")
+        if (state["state"] == "error" or manual) and impl is not None and last_join and not browser.lock.locked():
+            # entrée faite par l'utilisateur via « Prendre la main » (prévue, ou après un échec de l'entrée
+            # automatique) : dès que la réunion apparaît, on reprend comme si l'assistant était entré seul
             try:
-                ok = await impl.in_meeting(await browser.page())
+                page = await browser.page()
+                ok = await (entered(page, impl) if manual else impl.in_meeting(page))
             except Exception:
                 ok = False
             if ok:
-                log.info("entrée terminée à la main : enregistrement et transcription lancés")
                 req, platform = last_join
                 last_join = None
-                await _after_join(req, platform, note="entrée terminée à la main : enregistrement et transcription lancés",
-                                  late={"why": "entrée automatique échouée, terminée à la main",
-                                        "at": dt.datetime.now().astimezone().isoformat()})
+                if manual:
+                    log.info("entrée à la main faite par l'utilisateur : enregistrement et transcription lancés")
+                    await _after_join(req, platform)
+                else:
+                    log.info("entrée terminée à la main : enregistrement et transcription lancés")
+                    await _after_join(req, platform, note="entrée terminée à la main : enregistrement et transcription lancés",
+                                      late={"why": "entrée automatique échouée, terminée à la main",
+                                            "at": dt.datetime.now().astimezone().isoformat()})
             continue
         if state["state"] != "in_meeting" or impl is None or browser.lock.locked():
             continue

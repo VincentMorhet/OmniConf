@@ -930,6 +930,6 @@ button.b-extend.warn, #fExtend.warn { border-color: var(--warn); color: var(--wa
 .cam-act { flex-wrap: wrap; margin-top: 8px; }
 .cam-act > * { flex: 0 0 auto; }
 
-/* lien Teams collé alors que Teams est désactivé */
-.teams-off { margin: 8px 2px 0; padding: 9px 12px; border-radius: 10px; font-size: 14px; line-height: 1.4;
-  background: color-mix(in srgb, #e5484d 12%, transparent); border: 1px solid color-mix(in srgb, #e5484d 45%, transparent); color: var(--fg); }
+/* lien Teams collé : l'utilisateur entrera lui-même */
+.teams-manual { margin: 8px 2px 0; padding: 9px 12px; border-radius: 10px; font-size: 14px; line-height: 1.4;
+  background: color-mix(in srgb, var(--accent, #6d72f6) 10%, transparent); border: 1px solid color-mix(in srgb, var(--accent, #6d72f6) 40%, transparent); color: var(--fg); }

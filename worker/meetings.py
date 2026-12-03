@@ -91,6 +91,19 @@ def _btn(*names: str) -> list[str]:
     return [f"role=button[name=/{rx}/i]", f'button:text-matches("{rx}", "i")']
 
 
+# Entrée faite par l'utilisateur (« Prendre la main ») : la réunion n'est vraiment commencée que lorsqu'il n'y a plus
+# ni bouton pour rejoindre (page d'accueil, où Jitsi montre déjà un bouton raccrocher) ni salle d'attente. Lecture seule.
+NOT_YET_IN = [*_btn("^Join meeting", "^Join now", "^Join$", "^Ask to join", "^Rejoindre", "^Participer",
+                    "^Demander à participer", "^Continue on this browser", "^Continuer sur ce navigateur")]
+
+
+async def entered(page: Page, impl) -> bool:
+    """La réunion est-elle commencée pour de bon (barre de réunion, et ni page d'accueil ni salle d'attente) ?"""
+    if not await impl.in_meeting(page):
+        return False
+    return await _find(page, NOT_YET_IN + list(getattr(impl, "LOBBY", []))) is None
+
+
 ZOOM_DOMAIN = re.compile(r"(^|\.)zoom\.(us|com)$")
 ZOOM_ORIGINS = ("https://zoom.us", "https://app.zoom.us", "https://zoom.com", "https://app.zoom.com")
 

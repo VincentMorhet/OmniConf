@@ -109,6 +109,7 @@ function syncWhen() {
   $("#btnStart").textContent = d ? "Planifier · " + whenLabel(d) : "Envoyer l'assistant";
   $("#btnStart").title = d ? "Date remplie dans « Plus tard » : l'assistant rejoindra la réunion à cette heure" : "";
   $("#btnWhenClear").classList.toggle("hidden", !$("#f-when").value);
+  teamsCheck();
 }
 ["input", "change"].forEach(ev => $("#f-when").addEventListener(ev, syncWhen));
 $("#btnWhenClear").onclick = () => { $("#f-when").value = ""; syncWhen(); };
@@ -132,8 +133,10 @@ $("#startForm").onsubmit = async (e) => {
   const btn = $("#btnStart"); btn.disabled = true;
   try {
     const r = await api("/api/meetings", { method: "POST", json: formMeeting() });
-    toast(r.note ? `${r.name} : ${r.note}` : r.as_me ? `L'assistant ${r.name} rejoint la réunion avec votre compte Zoom…` : `L'assistant ${r.name} rejoint la réunion…`, r.note ? 6000 : 3000); $("#opts").open = false; $("#f-url").value = ""; $("#f-title").value = "";
-    nameEdited = false; prefillName(); await refresh();
+    if (r.manual) { handFor = r.name; toast(`L'assistant ${r.name} ouvre la réunion Teams : à vous d'y entrer (vous avez la main)`, 6000); }
+    else toast(r.note ? `${r.name} : ${r.note}` : r.as_me ? `L'assistant ${r.name} rejoint la réunion avec votre compte Zoom…` : `L'assistant ${r.name} rejoint la réunion…`, r.note ? 6000 : 3000);
+    $("#opts").open = false; $("#f-url").value = ""; $("#f-title").value = "";
+    nameEdited = false; prefillName(); teamsCheck(); await refresh();
     location.hash = "#suivre/" + encodeURIComponent(r.name);   // réunion lancée : vue en grand directement
   } catch (err) { toast("Erreur : " + err.message, 5000); }
   btn.disabled = false;
@@ -176,13 +179,12 @@ function prefillName() {
 $("#f-name").oninput = () => nameEdited = $("#f-name").value !== "";
 $("#f-url").addEventListener("input", prefillName);
 $("#f-platform").addEventListener("change", prefillName);
-// Réunions Teams désactivées (03/12/2026) : un lien Teams ne peut être ni lancé ni planifié (le serveur refuse aussi)
+// Teams (03/12/2026) : l'assistant ouvre le lien sans rien cliquer, l'utilisateur entre lui-même (« Prendre la main »)
 function teamsCheck() {
-  const off = cfg.teamsJoin === false && (($("#f-platform").value || detectPlatform($("#f-url").value)) === "teams");
-  $("#f-teamsOff").classList.toggle("hidden", !off);
-  $("#btnStart").disabled = off;
-  if ($("#btnSchedule")) $("#btnSchedule").disabled = off;
-  return off;
+  const man = !!(typeof cfg !== "undefined" && cfg && cfg.teamsManual) && (($("#f-platform").value || detectPlatform($("#f-url").value)) === "teams");
+  $("#f-teamsManual").classList.toggle("hidden", !man);
+  if (!whenDate()) $("#btnStart").textContent = man ? "Ouvrir la réunion Teams" : "Envoyer l'assistant";
+  return man;
 }
 ["input", "change"].forEach(ev => $("#f-url").addEventListener(ev, teamsCheck));
 $("#f-platform").addEventListener("change", teamsCheck);
@@ -308,7 +310,7 @@ function render(st) {
   $(".winfo", el).title = st.url || "";
   let note = "";
   if (st.error) note = `<div class="e">⚠ ${esc(st.error)} — terminez à la main avec « Prendre la main ».</div>`;
-  else if (st.note && st.state === "in_meeting") note = `<div class="n">ℹ ${esc(st.note.replace("« Écran »", "« Prendre la main »"))}</div>`;
+  else if (st.note && (st.state === "in_meeting" || st.state === "joining")) note = `<div class="n">ℹ ${esc(st.note.replace("« Écran »", "« Prendre la main »"))}</div>`;
   if (st.viewer && !st.error) note = `<div class="n">👀 Vous suivez cette réunion en spectateur : écran, son, transcription et compte rendu en direct. Seul ${esc(st.owner_name || "son propriétaire")} peut y parler ou agir sur l'assistant.</div>`;
   const soon = canExtend(st) && leftMin(st) <= 15;   // départ automatique proche : on le dit, avec le remède
   if (soon) note += `<div class="n">⏱ L'assistant quittera la réunion tout seul à ${hm(st.auto_leave_at)} (dans ${fmtLeft(leftMin(st))}). « Prolonger » pour qu'il reste plus longtemps.</div>`;
@@ -565,6 +567,7 @@ async function pollTranscript(name) {
 }
 // ------------------------------------------------------------------ suivre en grand : écran fluide, sous-titres, résumé de l'IA
 let fName = null, fRfb = null, fLive = false, fHand = false;
+let handFor = null;     // Teams : réunion ouverte pour que l'utilisateur y entre lui-même → la vue s'ouvre « main prise »
 let fCc = localStorage.fcc !== "0", fSideOn = localStorage.fside !== "0";
 async function focusConnect(name) {
   fLive = false; $("#fVnc").innerHTML = ""; $("#fMsg").textContent = "Connexion à l'écran…"; $("#fMsg").classList.remove("hidden");
@@ -595,7 +598,7 @@ function enterFocus(name) {
   const t = trState(name); t.view = "an"; renderTr(name);
   $("#tab-focus").classList.toggle("noside", !fSideOn);
   $("#fFull").classList.toggle("hidden", !document.documentElement.requestFullscreen);
-  fHand = false; syncFocusButtons();
+  fHand = handFor === name; handFor = null; syncFocusButtons();
   focusConnect(name);
   if (lastStatus[name]) renderFocus(lastStatus[name]);
 }
@@ -2623,10 +2626,6 @@ async function boot() {
   applyAccount();
   if (!$("#f-dur").value) $("#f-dur").value = cfg.defaultDuration || "";
   prefillName();
-  if (cfg.teamsJoin === false) {
-    $("#f-url").placeholder = "Collez le lien d'une réunion (Zoom, Meet, Jitsi…)";
-    $("#f-platform").querySelector('option[value="teams"]')?.remove();
-  }
   teamsCheck();
   const sel = $("#f-worker");
   cfg.workers.forEach(w => { if (![...sel.options].some(o => o.value === w)) sel.add(new Option(w, w)); card(w); tile(w); });

@@ -37,11 +37,12 @@ créé au premier démarrage avec `ADMIN_PASSWORD` (dans `/etc/webconf/control.e
 - **Visibilité** : chacun voit les réunions qu'il a lancées, et celles qu'on a partagées avec lui (menu ⋯ → 🔗
   Partager, en lecture seule). Un administrateur voit tout et peut changer le propriétaire d'une réunion. Les
   réunions d'avant les comptes n'ont pas de propriétaire : seuls les administrateurs les voient.
-- **Réunions Teams désactivées** (depuis le 03/12/2026) : Teams signale l'assistant comme un bot (salle d'attente
-  « menaces potentielles », icône à la place des initiales). Le contrôle refuse tout lancement vers Teams : immédiat,
-  planifié (une planification existante est marquée « manquée ») ou « Ouvrir une page ». Le formulaire prévient dès
-  qu'un lien Teams est collé. Pour Teams : enregistrer avec Teams, puis importer la vidéo. `TEAMS_JOIN=1` dans
-  l'environnement du contrôle les réautorise.
+- **Teams : c'est vous qui entrez** (depuis le 03/12/2026 ; Teams signalait l'assistant comme un bot). Avec un lien
+  Teams, l'assistant ouvre le lien tel quel et ne clique rien ; la vue en grand s'ouvre « main prise » : vous faites
+  vous-même les clics et la saisie (navigateur, nom, micro, « Rejoindre »). Dès que la réunion apparaît, il lance
+  l'enregistrement et la transcription comme d'habitude (départ automatique, « Prolonger », « Quitter » inchangés).
+  Aucun réglage pour masquer l'automatisation : si Teams le signale encore, c'est à l'organisateur de décider.
+  `TEAMS_JOIN=1` dans l'environnement du contrôle rétablit l'entrée automatique.
 - **Lien public d'une vidéo** (menu ⋯ → « Lien public… », propriétaire ou administrateur) : toute personne qui a le
   lien `/v/<jeton>` regarde la vidéo, sans compte. Le propriétaire peut cocher en plus la transcription (sans le lien de
   la réunion ; horodatages cliquables vers la vidéo) et le compte rendu (version diffusion ou complète, lisible sur la

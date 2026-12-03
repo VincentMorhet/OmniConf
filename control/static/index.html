@@ -93,9 +93,9 @@
           <input id="f-url" type="url" placeholder="Collez le lien d'une réunion (Teams, Zoom, Meet, Jitsi…)" required>
           <button class="primary" id="btnStart">Envoyer l'assistant</button>
         </div>
-        <p id="f-teamsOff" class="teams-off hidden" role="alert">Les réunions Teams sont désactivées : Teams signale
-          l'assistant comme un bot. Enregistrez la réunion avec Teams, puis importez la vidéo dans
-          « Enregistrements › ⬆ Importer ».</p>
+        <p id="f-teamsManual" class="teams-manual hidden" role="status">Teams : l'assistant ouvre le lien sans rien
+          cliquer, et c'est vous qui entrez dans la réunion (« Prendre la main » s'ouvre tout seul : clics, clavier,
+          nom, micro). L'enregistrement et la transcription démarrent dès que vous y êtes.</p>
         <details id="opts">
           <summary><svg class="i"><use href="#i-settings"/></svg>Options : nom affiché, titre, enregistrement, planification</summary>
           <div class="opts-grid">
