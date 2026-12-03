@@ -67,6 +67,27 @@ def unwrap_url(url: str) -> str:
     return url
 
 
+# Réunions Teams désactivées le 03/12/2026 à la demande de l'utilisateur : Teams signale l'assistant comme un bot.
+# Aucun lancement (immédiat, planifié, page ouverte) vers Teams ; TEAMS_JOIN=1 dans l'environnement les réautorise.
+TEAMS_JOIN = os.environ.get("TEAMS_JOIN", "0") == "1"
+TEAMS_OFF = ("réunions Teams désactivées : Teams signale l'assistant comme un bot. Enregistrez la réunion avec Teams, "
+             "puis importez la vidéo dans OmniConf (⬆ Importer)")
+
+
+def is_teams_url(url: str | None) -> bool:
+    url = unwrap_url(url or "")
+    try:
+        host = (httpx.URL(url).host or "").lower() if url.startswith("http") else ""
+    except Exception:
+        return False
+    return ("teams.microsoft" in host or "teams.live" in host or host == "teams.cloud.microsoft"
+            or host.endswith(".teams.cloud.microsoft"))
+
+
+def teams_refused(url: str | None, platform: str | None = None) -> bool:
+    return not TEAMS_JOIN and (platform == "teams" or is_teams_url(url))
+
+
 def detect_platform(url: str) -> str:
     url = unwrap_url(url)
     host = (httpx.URL(url).host or "") if url.startswith("http") else ""
@@ -406,7 +427,7 @@ def public_status(u: dict, st: dict) -> dict:
 async def config(u: dict = CU):
     return {"iceServers": ICE, "workers": list(WORKERS), "defaultDuration": DEFAULT_DURATION,
             "defaultNames": {p: bot_name(u, p, DEFAULT_NAMES) for p in ("zoom", "teams", "web")},
-            "zoomSession": sess_info(u["login"]),
+            "zoomSession": sess_info(u["login"]), "teamsJoin": TEAMS_JOIN,
             "user": me_public(u)}
 
 
@@ -502,6 +523,8 @@ def sess_forget(login: str) -> bool:
 async def start_meeting(m: StartMeeting, u: dict) -> dict:
     m.url = unwrap_url(m.url)
     platform = m.platform or detect_platform(m.url)
+    if teams_refused(m.url, platform):
+        raise HTTPException(403, TEAMS_OFF)
     sts = await asyncio.gather(*(worker_status(n) for n in WORKERS))
     cookies = sess_get(u["login"]) if platform == "zoom" and m.as_me is not False else None
     note = None
@@ -607,6 +630,8 @@ async def worker_action(name: str, action: str, request: Request, u: dict = CU):
             d = json.loads(body or b"{}")
         except ValueError:
             raise HTTPException(400, "JSON invalide")
+        if action == "open" and teams_refused(d.get("url") if isinstance(d, dict) else None):
+            raise HTTPException(403, TEAMS_OFF)
         body = json.dumps({**d, "owner": u["login"], "me_name": u.get("name")}).encode()
     r = await wcall(name, "POST", paths[action], content=body or b"{}",
                     headers={"Content-Type": "application/json"}, timeout=60)
@@ -1552,6 +1577,8 @@ async def schedule_add(item: ScheduleItem, u: dict = CU):
     if item.when.tzinfo is None:
         raise HTTPException(400, "date sans fuseau horaire")
     item.url = unwrap_url(item.url)        # le vrai lien, propre (affiché dans « Planifiées »)
+    if teams_refused(item.url, item.platform):
+        raise HTTPException(403, TEAMS_OFF)
     items = load_schedule()
     entry = {**json.loads(item.model_dump_json()), "id": uuid.uuid4().hex[:10], "status": "pending", "owner": u["login"]}
     items.append(entry)
@@ -1581,6 +1608,10 @@ async def scheduler():
             changed = True
             if now - dt.datetime.fromisoformat(it["when"]) > dt.timedelta(minutes=30):
                 it["status"], it["result"] = "missed", "trop tard (> 30 min)"
+                continue
+            if teams_refused(it.get("url"), it.get("platform")):     # planifiée avant la désactivation
+                it["status"], it["result"] = "missed", "réunions Teams désactivées"
+                log.info("réunion Teams planifiée non lancée (Teams désactivé)")
                 continue
             owner = USERS.get(_sched_owner(it))
             if not owner or owner.get("disabled"):

@@ -176,6 +176,16 @@ function prefillName() {
 $("#f-name").oninput = () => nameEdited = $("#f-name").value !== "";
 $("#f-url").addEventListener("input", prefillName);
 $("#f-platform").addEventListener("change", prefillName);
+// Réunions Teams désactivées (03/12/2026) : un lien Teams ne peut être ni lancé ni planifié (le serveur refuse aussi)
+function teamsCheck() {
+  const off = cfg.teamsJoin === false && (($("#f-platform").value || detectPlatform($("#f-url").value)) === "teams");
+  $("#f-teamsOff").classList.toggle("hidden", !off);
+  $("#btnStart").disabled = off;
+  if ($("#btnSchedule")) $("#btnSchedule").disabled = off;
+  return off;
+}
+["input", "change"].forEach(ev => $("#f-url").addEventListener(ev, teamsCheck));
+$("#f-platform").addEventListener("change", teamsCheck);
 
 // ------------------------------------------------------------------ assistants (workers)
 const BUSY = ["joining", "lobby", "in_meeting", "leaving", "manual", "error"];
@@ -2613,6 +2623,11 @@ async function boot() {
   applyAccount();
   if (!$("#f-dur").value) $("#f-dur").value = cfg.defaultDuration || "";
   prefillName();
+  if (cfg.teamsJoin === false) {
+    $("#f-url").placeholder = "Collez le lien d'une réunion (Zoom, Meet, Jitsi…)";
+    $("#f-platform").querySelector('option[value="teams"]')?.remove();
+  }
+  teamsCheck();
   const sel = $("#f-worker");
   cfg.workers.forEach(w => { if (![...sel.options].some(o => o.value === w)) sel.add(new Option(w, w)); card(w); tile(w); });
   timers.forEach(clearInterval);
